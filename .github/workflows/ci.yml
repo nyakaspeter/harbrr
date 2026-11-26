@@ -212,7 +212,7 @@ jobs:
       # instead: `guards` compares this pin against go.mod off the critical path,
       # and GOTOOLCHAIN=local below makes `go list -m` refuse to run at all if the
       # container's Go is older than go.mod asks for.
-      image: golang:1.27.0-alpine
+      image: golang:1.27.4-alpine
       # Persistent host-disk Go caches instead of actions/cache: the self-hosted
       # fleet shares one host, so round-tripping ~2GB of cache blobs through GHA
       # storage cost ~40s of restore per shard (plus the stalled-segment-download
@@ -313,7 +313,7 @@ jobs:
     name: web-checks
     runs-on: self-hosted
     container:
-      image: oven/bun:1.4.0-alpine
+      image: oven/bun:1.4.4-alpine
       # Host-disk bun package cache, shared by every frontend job (concurrent
       # installs are safe — the cache is content-addressed and lock-protected).
       # All frontend jobs run as root, so the cache has a single writer uid.
@@ -355,7 +355,7 @@ jobs:
     name: web
     runs-on: self-hosted
     container:
-      image: oven/bun:1.4.0-alpine
+      image: oven/bun:1.4.4-alpine
       # Host-disk bun cache — see web-checks. This job heads the run's critical
       # path (web -> web-e2e / docker -> docker-merge), so its install time is
       # wall-clock for the whole run.
@@ -451,7 +451,7 @@ jobs:
           # a half-copied bundle under the real key.
           rm -rf "$dst" && mv "$dst.tmp" "$dst"
       - name: upload dist artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-dist
           path: web/dist
@@ -468,7 +468,7 @@ jobs:
     name: web-e2e
     runs-on: self-hosted
     container:
-      image: mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
+      image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe
       # Host-disk Go caches, same rationale as backend-test: this job sits on the
       # run's critical path (web -> web-e2e -> docker-merge), and the actions/cache
       # pair it replaced spent ~30s SAVING at job end plus a cold `go build` (~28s)
@@ -503,12 +503,12 @@ jobs:
       # The Playwright image ships node, not bun. The npm wrapper package is the
       # cheapest way in — it just fetches the pinned bun binary (no build step).
       - name: install bun
-        run: npm install -g bun@1.4.0
+        run: npm install -g bun@1.4.4
       - name: install
         working-directory: web
         run: bun install --frozen-lockfile
       - name: download web dist (built once by the web job)
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
           path: web/dist
@@ -523,7 +523,7 @@ jobs:
         run: bun run test:e2e
       - name: upload playwright report
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
           path: web/playwright-report
@@ -575,7 +575,7 @@ jobs:
           GOLANGCI_LINT_CACHE: /mnt/optane/github-actions/harbrr-golangci-cache
         with:
           # Pin the version so it matches the version in `make tools`.
-          version: v2.13.2
+          version: v2.15.0
           only-new-issues: ${{ github.event_name == 'pull_request' }}
           # The cache lives on host disk now; the action's own save/restore would
           # both miss the path above and re-add the tar cost it is meant to avoid.
@@ -614,7 +614,7 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 10
     env:
-      GOVULNCHECK_VERSION: v1.7.0
+      GOVULNCHECK_VERSION: v1.9.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -677,7 +677,7 @@ jobs:
           # overhead. Container jobs that need caching (backend-test) use actions/cache.
           cache: false
       - name: download web dist (built once by the web job)
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
           path: web/dist
@@ -745,14 +745,14 @@ jobs:
           # already persist in /root between runs, so a GHA cache round-trip is pure
           # overhead. Container jobs that need caching (backend-test) use actions/cache.
           cache: false
-      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # The image ships the UI: the web job built (and tested) the bundle once; download
       # it so web/dist is embedded at the Go compile (a gitkeep-only dist would serve
       # "frontend not built"), and hard-fail if the artifact is empty. PR images get the
       # UI too — they are pulled for live validation on real stacks.
       - name: download web dist (built once by the web job)
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
           path: web/dist
@@ -785,7 +785,7 @@ jobs:
       # the labels expression is always defined.
       - name: log in to GHCR
         if: ${{ env.PUSH == 'true' }}
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -808,7 +808,7 @@ jobs:
       # filtered by the action, so each exporter line degrades to nothing cleanly.
       - name: build image (${{ matrix.arch }})
         id: build
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           build-contexts: |
@@ -830,7 +830,7 @@ jobs:
         if: ${{ matrix.arch == 'amd64' }}
         env:
           IMAGEID: ${{ steps.build.outputs.imageid }}
-        run: docker run --rm --entrypoint harbrr "$IMAGEID" version
+        run: docker run --rm --entrypoint harbrr "$IMAGEID" --version
       - name: export digest
         if: ${{ env.PUSH == 'true' }}
         env:
@@ -842,7 +842,7 @@ jobs:
           touch "$DIGEST_DIR/${digest#sha256:}"
       - name: upload digest
         if: ${{ env.PUSH == 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests-${{ matrix.arch }}/*
@@ -882,14 +882,14 @@ jobs:
           rm -rf "$DIGEST_DIR"
           mkdir -p "$DIGEST_DIR"
       - name: download digests
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/digests
           pattern: digests-*
           merge-multiple: true
-      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: log in to GHCR
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -955,7 +955,7 @@ jobs:
       # even though nothing is released here.
       - name: define an empty release header
         run: echo "RELEASE_HEADER=" >> "$GITHUB_ENV"
-      - uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"
@@ -990,7 +990,7 @@ jobs:
       # empty. Tag runs only — PR/main runs execute `goreleaser check`, which builds
       # nothing.
       - name: download web dist (built once by the web job)
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
           path: web/dist
@@ -1009,7 +1009,7 @@ jobs:
             echo "HARBRR_NOTES_EOF"
           } >> "$GITHUB_ENV"
       - name: goreleaser
-        uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"

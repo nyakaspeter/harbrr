@@ -1,12 +1,10 @@
 package beyondhd
 
 import (
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 
-	apphttp "github.com/autobrr/harbrr/internal/http"
 	"github.com/autobrr/harbrr/internal/indexer/cardigann/login"
 	"github.com/autobrr/harbrr/internal/indexer/cardigann/normalizer"
 	"github.com/autobrr/harbrr/internal/indexer/cardigann/search"
@@ -102,8 +100,8 @@ func (d *driver) parseReleases(body []byte) ([]*normalizer.Release, error) {
 		return nil, fmt.Errorf("beyondhd: %w", login.ErrLoginFailed)
 	}
 	var resp bhdResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("beyondhd: decode search response: %s: %w", apphttp.DecodeErrorDetail(err, body), search.ErrParseError)
+	if err := native.DecodeJSON("beyondhd", "search response", body, &resp); err != nil {
+		return nil, err
 	}
 	if resp.StatusCode == statusFailure {
 		// An invalid key was already answered above (containsInvalidKey reads the raw
@@ -116,7 +114,7 @@ func (d *driver) parseReleases(body []byte) ([]*normalizer.Release, error) {
 	for i := range resp.Results {
 		releases = append(releases, d.toRelease(&resp.Results[i]))
 	}
-	native.SortByPublishDateDescLinkTiebreak(releases)
+	native.SortByPublishDateDesc(releases)
 	native.TraceReleases(d.Log, d.Def.ID, releases)
 	return releases, nil
 }
@@ -148,7 +146,7 @@ func (d *driver) toRelease(row *bhdTorrent) *normalizer.Release {
 		Seeders:              seeders,
 		Leechers:             leechers,
 		Peers:                seeders + leechers,
-		PublishDate:          d.publishDate(row.CreatedAt),
+		PublishDate:          d.PublishDateOrEmpty(row.CreatedAt),
 		DownloadVolumeFactor: downloadVolumeFactor(row),
 		UploadVolumeFactor:   1,
 		MinimumRatio:         1,
@@ -169,7 +167,7 @@ func (d *driver) toRelease(row *bhdTorrent) *normalizer.Release {
 // synthesises a 1:1 custom id which native.FirstStandardCat discards so the release
 // carries exactly one category (matching Prowlarr).
 func (d *driver) categories(category string) []int {
-	return native.FirstStandardCat(d.Caps.CategoryMap.MapTrackerCatDescToNewznab(category))
+	return d.CatByDesc(category)
 }
 
 // downloadVolumeFactor reproduces Prowlarr's GetDownloadVolumeFactor: a freeleech or
@@ -188,17 +186,6 @@ func downloadVolumeFactor(row *bhdTorrent) float64 {
 	default:
 		return 1
 	}
-}
-
-// publishDate parses created_at to UTC RFC3339 (Prowlarr parses it AssumeUniversal) via
-// the shared native.PublishDate; the observed wire form is "2006-01-02 15:04:05". An
-// unparseable/empty value yields "" rather than failing the whole page.
-func (d *driver) publishDate(created string) string {
-	out, err := native.PublishDate(created, d.Clock)
-	if err != nil {
-		return ""
-	}
-	return out
 }
 
 // tmdbID parses BeyondHD's tmdb_id (the string form "movie/<id>") into the bare numeric id

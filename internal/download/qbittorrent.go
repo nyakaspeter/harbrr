@@ -10,7 +10,6 @@ import (
 	"github.com/autobrr/go-qbittorrent"
 
 	"github.com/autobrr/harbrr/internal/domain"
-	apphttp "github.com/autobrr/harbrr/internal/http"
 )
 
 // errAddReportedFailure is returned when qBittorrent's add response reports every
@@ -33,10 +32,7 @@ type qbittorrentDriver struct {
 // localhost-bypass case). The per-client category/tags/start-paused settings are held
 // here and folded in by Add, the way every other driver folds its own defaults.
 func newQBittorrent(c domain.DownloadClient, secret string, _ *http.Client) (Driver, error) {
-	var settings domain.QBittorrentSettings
-	if c.Settings.QBittorrent != nil {
-		settings = *c.Settings.QBittorrent
-	}
+	settings := deref(c.Settings.QBittorrent)
 	return &qbittorrentDriver{
 		client: qbittorrent.NewClient(qbittorrent.Config{
 			Host:          c.Host,
@@ -75,7 +71,7 @@ func (d *qbittorrentDriver) Test(ctx context.Context) error {
 // upload) or a URL it fetches itself (magnet, a sealed harbrr /dl link, or a
 // plain http(s) .torrent link). Deliberately never sets a share-limit or
 // auto-removal option — harbrr does not hit-and-run a client-managed torrent.
-func (d *qbittorrentDriver) Add(ctx context.Context, p Payload, opts AddOptions) error {
+func (d *qbittorrentDriver) Add(ctx context.Context, p Payload) error {
 	if p.Protocol != ProtocolTorrent {
 		return fmt.Errorf("download: qbittorrent: %w: %s", ErrUnsupportedProtocol, p.Protocol)
 	}
@@ -83,14 +79,10 @@ func (d *qbittorrentDriver) Add(ctx context.Context, p Payload, opts AddOptions)
 		return fmt.Errorf("download: qbittorrent: login: %w", err)
 	}
 
-	category := d.category
-	if opts.Category != "" {
-		category = opts.Category
-	}
 	form := (&qbittorrent.TorrentAddOptions{
-		Paused:   d.paused || opts.Paused,
-		Category: category,
-		Tags:     strings.Join(mergeTags(d.tags, opts.Tags), ","),
+		Paused:   d.paused,
+		Category: d.category,
+		Tags:     strings.Join(d.tags, ","),
 	}).Prepare()
 
 	var (
@@ -106,10 +98,8 @@ func (d *qbittorrentDriver) Add(ctx context.Context, p Payload, opts AddOptions)
 		resp, err = d.client.AddTorrentFromUrlCtx(ctx, p.URL, form)
 		if err != nil {
 			// go-qbittorrent embeds the submitted URL in its add errors, and a
-			// sealed harbrr /dl link carries the apikey — scrub every occurrence
-			// before surfacing so it can't reach a log.
-			scrubbed := strings.ReplaceAll(err.Error(), p.URL, apphttp.RedactURL(p.URL))
-			return fmt.Errorf("download: qbittorrent: add torrent from %s: %s", apphttp.RedactURL(p.URL), scrubbed)
+			// sealed harbrr /dl link carries the apikey.
+			return addURLError("download: qbittorrent: add torrent from", p.URL, err)
 		}
 	}
 	if resp.FailureCount > 0 && resp.SuccessCount == 0 {

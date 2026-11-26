@@ -116,8 +116,8 @@ type gazelleGamesTorrent struct {
 // OrderByDescending(PublishDate)).
 func (d *driver) parseSearch(body []byte) ([]*normalizer.Release, error) {
 	var resp gazelleGamesResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("gazellegames: decode search response: %s: %w", apphttp.DecodeErrorDetail(err, body), search.ErrParseError)
+	if err := native.DecodeJSON("gazellegames", "search response", body, &resp); err != nil {
+		return nil, err
 	}
 	if resp.Status.Str() != statusSuccess {
 		return nil, d.classifyStatusError(resp.Status.Str(), resp.Error)
@@ -127,8 +127,8 @@ func (d *driver) parseSearch(body []byte) ([]*normalizer.Release, error) {
 		return nil, nil // a non-object response (Prowlarr's "not a JObject" guard): no groups
 	}
 	groups := map[int64]gazelleGamesGroup{}
-	if err := json.Unmarshal(resp.Response, &groups); err != nil {
-		return nil, fmt.Errorf("gazellegames: decode group map: %s: %w", apphttp.DecodeErrorDetail(err, resp.Response), search.ErrParseError)
+	if err := native.DecodeJSON("gazellegames", "group map", resp.Response, &groups); err != nil {
+		return nil, err
 	}
 
 	var rels []*normalizer.Release
@@ -139,7 +139,7 @@ func (d *driver) parseSearch(body []byte) ([]*normalizer.Release, error) {
 		}
 		rels = append(rels, groupRels...)
 	}
-	native.SortByPublishDateDescLinkTiebreak(rels)
+	native.SortByPublishDateDesc(rels)
 	native.TraceReleases(d.Log, d.Def.ID, rels)
 	return rels, nil
 }
@@ -235,7 +235,7 @@ func (d *driver) toRelease(groupID, torrentID int64, g *gazelleGamesGroup, t *ga
 		Seeders:              t.Seeders.Int64(),
 		Leechers:             t.Leechers.Int64(),
 		Peers:                t.Seeders.Int64() + t.Leechers.Int64(),
-		PublishDate:          d.publishDate(t.Time),
+		PublishDate:          d.PublishDateOrEmpty(t.Time),
 		DownloadVolumeFactor: downloadVolumeFactor(t, free),
 		UploadVolumeFactor:   uploadVolumeFactor(t),
 		MinimumSeedTime:      minimumSeedTimeSeconds,
@@ -377,17 +377,6 @@ func (d *driver) detailsURL(groupID, torrentID int64) string {
 	params.Set("id", strconv.FormatInt(groupID, 10))
 	params.Set("torrentid", strconv.FormatInt(torrentID, 10))
 	return d.BaseURL + torrentsPath + "?" + params.Encode()
-}
-
-// publishDate renders a GGn time value as UTC RFC3339. It tolerates the "yyyy-MM-dd
-// HH:mm:ss" datetime GGn emits and a fuzzy value via the date parser. An unparseable value
-// yields the empty string.
-func (d *driver) publishDate(value string) string {
-	out, err := native.PublishDate(value, d.Clock)
-	if err != nil {
-		return ""
-	}
-	return out
 }
 
 // canonical keeps only the canonical newznab category ids, dropping the mapper's

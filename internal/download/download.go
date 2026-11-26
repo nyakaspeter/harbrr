@@ -8,7 +8,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/spf13/pathologize"
+
 	"github.com/autobrr/harbrr/internal/domain"
+	apphttp "github.com/autobrr/harbrr/internal/http"
 )
 
 // Protocol distinguishes a payload's release type: a client that only speaks one
@@ -32,15 +35,6 @@ type Payload struct {
 	Name     string
 }
 
-// AddOptions are the caller's (harbrr's) intent for a newly-added release. It
-// deliberately excludes any share-limit or auto-removal fields — harbrr never
-// hit-and-runs a client-managed torrent (see #240's driver tests).
-type AddOptions struct {
-	Category string
-	Tags     []string
-	Paused   bool
-}
-
 // ErrUnsupportedProtocol is returned by a Driver whose client cannot handle the
 // given Payload's Protocol (e.g. a torrent-only client sent a usenet payload).
 var ErrUnsupportedProtocol = errors.New("download: client does not support payload protocol")
@@ -53,10 +47,12 @@ var ErrURLRequired = errors.New("download: client requires a URL payload (bytes-
 
 // Driver is the minimal interface a download-client kind implements. Test proves
 // the configured client is reachable with its stored credentials; Add hands it a
-// resolved release to start downloading.
+// resolved release to start downloading. Category, tags and start-paused come from
+// the client's own settings — the client owns them (#7), so there is no per-add
+// override; a driver never sets a share-limit or auto-removal field (no-hit-and-run).
 type Driver interface {
 	Test(ctx context.Context) error
-	Add(ctx context.Context, p Payload, opts AddOptions) error
+	Add(ctx context.Context, p Payload) error
 }
 
 // driverBuilder constructs a Driver for one configured client. secret is the
@@ -116,61 +112,46 @@ func newDriver(c domain.DownloadClient, secret string, client *http.Client) (Dri
 	return spec.build(c, secret, client)
 }
 
-// mergeTags returns the union of base and extra, deduped and order-preserving
-// (base first). Shared by qui and Flood, whose Add merges a client's configured
-// default tags with the caller's per-add AddOptions.Tags.
-func mergeTags(base, extra []string) []string {
-	seen := make(map[string]struct{}, len(base)+len(extra))
-	out := make([]string, 0, len(base)+len(extra))
-	for _, t := range base {
-		if t == "" {
-			continue
-		}
-		if _, ok := seen[t]; ok {
-			continue
-		}
-		seen[t] = struct{}{}
-		out = append(out, t)
-	}
-	for _, t := range extra {
-		if t == "" {
-			continue
-		}
-		if _, ok := seen[t]; ok {
-			continue
-		}
-		seen[t] = struct{}{}
-		out = append(out, t)
-	}
-	return out
-}
-
 // releaseFilename derives a payload's filename from the release title: the upload name
 // for the clients that take bytes (sabnzbd, nzbget) and the on-disk name blackhole
-// writes into a watch folder. The title is untrusted tracker data, so path separators
-// (POSIX and Windows), the other characters no mainstream filesystem accepts, and
-// control characters are all dropped, and an empty result falls back to a fixed name —
-// a name can never escape the directory it is joined with.
+// writes into a watch folder. The title is untrusted tracker data, so it goes through
+// pathologize.Clean — the sanitizer the /dl token stem already uses — which drops path
+// separators (POSIX and Windows), the other characters no mainstream filesystem
+// accepts and control characters, defuses Windows reserved names, and substitutes a
+// fixed name when nothing usable remains: a name can never escape the directory it is
+// joined with.
 //
-// maxBytes bounds the derived name in encoded bytes, truncating on a rune boundary
-// (the extension is on top). It is a parameter because the two uses have different stakes: an upload name is a job label the remote
-// client shows, while a blackhole name is a real path in a shared directory, where
-// truncating two releases to the same prefix silently overwrites one with the other.
+// maxBytes bounds the derived name in encoded bytes, truncating on a rune boundary and
+// re-cleaning every cut — cutting can expose a trailing dot Clean had trimmed (the
+// extension is on top). It is a parameter because the two uses have different stakes:
+// an upload name is a job label the remote client shows, while a blackhole name is a
+// real path in a shared directory, where truncating two releases to the same prefix
+// silently overwrites one with the other.
 func releaseFilename(name, ext string, maxBytes int) string {
-	cleaned := strings.TrimSpace(strings.Map(func(r rune) rune {
-		if r < ' ' || strings.ContainsRune(`/\:*?"<>|`, r) {
-			return -1
-		}
-		return r
-	}, name))
-	if cleaned == "" {
-		cleaned = "release"
-	}
+	cleaned := pathologize.Clean(name)
 	for len(cleaned) > maxBytes {
 		_, size := utf8.DecodeLastRuneInString(cleaned)
-		cleaned = cleaned[:len(cleaned)-size]
+		cleaned = pathologize.Clean(cleaned[:len(cleaned)-size])
 	}
 	return cleaned + ext
+}
+
+// deref reads a driver's optional settings block: the value p points at, or the zero
+// settings when the row carries none.
+func deref[T any](p *T) T {
+	if p == nil {
+		var zero T
+		return zero
+	}
+	return *p
+}
+
+// addURLError wraps an add-by-URL failure. The link can be a sealed harbrr /dl link
+// carrying an apikey and a client library embeds the URL it was handed in its own
+// error text, so every literal occurrence is replaced with the redacted form.
+func addURLError(what, rawURL string, err error) error {
+	redacted := apphttp.RedactURL(rawURL)
+	return fmt.Errorf("%s %s: %s", what, redacted, strings.ReplaceAll(err.Error(), rawURL, redacted))
 }
 
 // maxUploadNameBytes bounds an upload job name well inside the 255-byte limit every

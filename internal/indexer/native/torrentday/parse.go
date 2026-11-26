@@ -2,12 +2,10 @@ package torrentday
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"time"
 
-	apphttp "github.com/autobrr/harbrr/internal/http"
 	"github.com/autobrr/harbrr/internal/indexer/cardigann/normalizer"
 	"github.com/autobrr/harbrr/internal/indexer/cardigann/search"
 	"github.com/autobrr/harbrr/internal/indexer/native"
@@ -63,8 +61,8 @@ func (d *driver) parseReleases(body []byte) ([]*normalizer.Release, error) {
 		return nil, fmt.Errorf("torrentday: search response is not a JSON array: %w", search.ErrParseError)
 	}
 	var rows []torrentDayRow
-	if err := json.Unmarshal(body, &rows); err != nil {
-		return nil, fmt.Errorf("torrentday: decode search response: %s: %w", apphttp.DecodeErrorDetail(err, body), search.ErrParseError)
+	if err := native.DecodeJSON("torrentday", "search response", body, &rows); err != nil {
+		return nil, err
 	}
 
 	freeOnly := native.CheckboxOn(d.Cfg["freeleech_only"])
@@ -113,7 +111,7 @@ func (d *driver) toRelease(row *torrentDayRow) *normalizer.Release {
 // 1:1 custom id (native.FirstStandardCat). An unmapped id yields no category
 // (an uncategorised release) rather than failing the page.
 func (d *driver) categories(c native.FlexString) []int {
-	return native.FirstStandardCat(d.Caps.CategoryMap.MapTrackerCatToNewznab(c.Str()))
+	return d.CatByID(c.Str())
 }
 
 // downloadURL rebuilds the Prowlarr download URL: {base}download.php/<id>/<id>.torrent.
